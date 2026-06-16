@@ -1,6 +1,6 @@
 # Luxtronik 1
 
-![Luxtronik 1 logo](assets/logo.svg)
+<img src="assets/logo.svg" alt="Luxtronik 1 Logo" width="160">
 
 Home Assistant custom integration for Luxtronik 1 heat pump controllers, developed for an Alpha Innotec LWC80 setup and based on the protocol behavior of the ioBroker `luxtronik1` adapter.
 
