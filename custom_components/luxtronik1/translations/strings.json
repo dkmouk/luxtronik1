@@ -1,0 +1,22 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Luxtronik 1 verbinden",
+        "description": "Gib die IP-Adresse und den Port deiner Luxtronik 1 ein.",
+        "data": {
+          "host": "IP-Adresse",
+          "port": "Port (Standard: 23)"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Verbindung fehlgeschlagen. Bitte überprüfe die Angaben.",
+      "unknown": "Unbekannter Fehler."
+    },
+    "abort": {
+      "already_configured": "Dieses Gerät ist bereits eingerichtet."
+    }
+  },
+  "title": "Luxtronik 1"
+}

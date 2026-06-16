@@ -1,0 +1,22 @@
+{
+  "title": "Luxtronik 1",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Luxtronik 1",
+        "description": "Enter the IP address and port of your Luxtronik 1 controller.",
+        "data": {
+          "host": "IP address",
+          "port": "Port"
+        }
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Configure Luxtronik 1 Options"
+      }
+    }
+  }
+}

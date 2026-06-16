@@ -1,0 +1,12 @@
+{
+  "domain": "luxtronik1",
+  "name": "Luxtronik 1",
+  "version": "0.1.0",
+  "documentation": "https://github.com/dkmouk/luxtronik1",
+  "issue_tracker": "https://github.com/dkmouk/luxtronik1/issues",
+  "codeowners": ["@dkmouk"],
+  "requirements": [],
+  "config_flow": true,
+  "iot_class": "local_polling",
+  "integration_type": "hub"
+}

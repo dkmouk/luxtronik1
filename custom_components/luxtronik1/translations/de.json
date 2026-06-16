@@ -1,0 +1,22 @@
+{
+  "title": "Luxtronik 1",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Verbindung zur Luxtronik 1",
+        "description": "Gib die IP-Adresse und den Port deiner Luxtronik 1 Steuerung ein.",
+        "data": {
+          "host": "IP-Adresse",
+          "port": "Port"
+        }
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Luxtronik 1 Optionen konfigurieren"
+      }
+    }
+  }
+}
