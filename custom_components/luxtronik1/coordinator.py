@@ -517,11 +517,8 @@ class LuxtronikCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
                 if ww_mode is not None:
                     data["ModusWW"] = int(ww_mode)
 
-                # ---- WW target (read 3501;1;x10) ----
-                lines_3501 = await self._safe_read(3501, "3501;")
-                ww_10 = self.client._parse_single_value(lines_3501, "3501;")
-                if ww_10 is not None:
-                    data["WW_TARGET"] = int(ww_10) / 10.0
+                # 1800 already contains the domestic hot-water target.
+                data["WW_TARGET"] = data.get("BWs")
 
                 # ---- Parameters (2100) ----
                 lines_2100 = await self._safe_read(2100, "2100;")
