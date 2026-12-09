@@ -38,7 +38,7 @@ class LuxtronikClient:
 
     Key points for your gateway:
     - DO NOT rely on "780" (ioBroker doesn't use it; your gateway seems to ignore it)
-    - If we see "779", run the ioBroker-style comm-fix via dataset 3401;0 then retry
+    - Reads never send configuration commands.
     - READ: discard stale buffered lines until dataset start marker, then collect until short idle timeout
     - WRITE: never raise on missing terminator; timeout returns partial lines
     """
@@ -67,65 +67,9 @@ class LuxtronikClient:
         return None
 
     # -------------------------------------------------------
-    # 779-context detection + ioBroker comm-fix (3401;0)
-    # -------------------------------------------------------
-
     @staticmethod
     def _has_779(lines: List[str]) -> bool:
-        return any(isinstance(l, str) and "779" in l for l in lines)
-
-    async def _comm_fix_3401_nolock(self) -> None:
-        """
-        ioBroker strategy on "779":
-        send:
-          3401
-          3401;0
-          999
-        then close when "993\\r\\n999" appears (or after short timeout)
-        """
-        try:
-            reader, writer = await self._open()
-            datastr = ""
-            try:
-                writer.write(b"3401\r\n")
-                await writer.drain()
-                await asyncio.sleep(0.10)
-
-                writer.write(b"3401;0\r\n")
-                await writer.drain()
-                await asyncio.sleep(0.10)
-
-                writer.write(b"999\r\n")
-                await writer.drain()
-
-                # best-effort: read a bit so the gateway clears its state
-                deadline = asyncio.get_running_loop().time() + 2.0
-                while asyncio.get_running_loop().time() < deadline:
-                    try:
-                        chunk = await asyncio.wait_for(reader.read(4096), timeout=0.3)
-                    except asyncio.TimeoutError:
-                        break
-                    if not chunk:
-                        break
-                    datastr += chunk.decode(errors="ignore")
-                    if "993\r\n999" in datastr:
-                        break
-
-            finally:
-                writer.close()
-                try:
-                    await writer.wait_closed()
-                except Exception:
-                    pass
-
-            _LOGGER.debug("COMM-FIX 3401 done, raw=%s", datastr.replace("\r", "\\r").replace("\n", "\\n"))
-
-        except Exception as e:
-            _LOGGER.debug("COMM-FIX 3401 failed (ignored): %s", e)
-
-    # -------------------------------------------------------
-    # READ (buffer-safe + auto-fix on 779)
-    # -------------------------------------------------------
+        return any(line.strip().partition(";")[0] == "779" for line in lines)
 
     async def read_dataset(self, dataset_id: int) -> List[str]:
         async with self._lock:
@@ -168,6 +112,9 @@ class LuxtronikClient:
                     if not ln:
                         continue
 
+                    if self._has_779([ln]):
+                        _LOGGER.warning("READ %s: Regler meldet %s", dataset_id, ln)
+                        return []
                     if not in_block:
                         if ln in start_markers or any(ln.startswith(m) for m in start_markers):
                             in_block = True
@@ -176,14 +123,6 @@ class LuxtronikClient:
                             continue
                     else:
                         collected.append(ln)
-
-            if not in_block:
-                _LOGGER.debug("READ dataset %s -> empty (no start marker seen)", dataset_id)
-                # ✅ viele RS232->LAN Gateways liefern den Block erst beim 2. Versuch
-                if _retry:
-                    await asyncio.sleep(0.25)
-                    return await self._read_dataset_nolock(dataset_id, _retry=False)
-                return []
 
             _LOGGER.debug("READ dataset %s -> %s", dataset_id, collected)
 
@@ -194,15 +133,8 @@ class LuxtronikClient:
             except Exception:
                 pass
 
-        # If stuck in 779-context: run ioBroker comm-fix then retry once
-        if _retry and self._has_779(collected):
-            _LOGGER.info(
-                "READ dataset %s got 779-context (%s) -> running comm-fix 3401;0 + retry once",
-                dataset_id,
-                collected,
-            )
-            await self._comm_fix_3401_nolock()
-            await asyncio.sleep(0.8)
+        if not collected and _retry:
+            await asyncio.sleep(0.25)
             return await self._read_dataset_nolock(dataset_id, _retry=False)
 
         return collected
@@ -321,7 +253,9 @@ class LuxtronikClient:
                 raw += chunk.decode(errors="ignore")
                 lines = [line.strip("\r") for line in raw.split("\n") if line.strip("\r").strip()]
 
-                if "779" in raw and not sent_fix:
+                if command_id == 3501 and self._has_779(lines):
+                    raise LuxtronikProtocolError("Warmwasser-Sollwert unbestätigt: Regler meldet 779.")
+                if command_id != 3501 and self._has_779(lines) and not sent_fix:
                     sent_fix = True
                     _LOGGER.warning("WRITE %s got 779; sending ioBroker comm-fix", command_id)
                     writer.write(f"{command_id}\r\n".encode("ascii"))
@@ -333,6 +267,10 @@ class LuxtronikClient:
                     writer.write(b"999\r\n")
                     await writer.drain()
 
+                if command_id == 3501:
+                    # Replies may start with a previous transaction's terminator.
+                    # Collect through the idle interval to catch split replies.
+                    continue
                 if "993\r\n999" in raw or raw.rstrip().endswith("999"):
                     break
 
@@ -384,8 +322,11 @@ class LuxtronikClient:
 
     def _parse_1800(self, lines: List[str]) -> dict:
         out: dict = {}
-        for ln in lines:
-            if not ln.startswith("1100;"):
+        measurements = [line for line in lines if line.startswith("1100;")]
+        if not measurements:
+            measurements = [line for line in lines if line.startswith("1800;") and line.count(";") >= 10]
+        for ln in measurements:
+            if not ln:
                 continue
             parts = ln.split(";")
             if len(parts) < 3:
@@ -436,10 +377,8 @@ class LuxtronikClient:
         lines_3505 = await self.read_dataset(3505)
         data["ModusWW"] = self._parse_single_value(lines_3505, "3505;")
 
-        lines_3501 = await self.read_dataset(3501)
-        ww_soll_10 = self._parse_single_value(lines_3501, "3501;")
-        if ww_soll_10 is not None:
-            data["WW_SOLL"] = ww_soll_10 / 10.0
+        if data.get("BWs") is not None:
+            data["WW_SOLL"] = data["BWs"]
 
         lines_3400 = await self.read_dataset(3400)
         data.update(self._parse_3400(lines_3400))
@@ -491,11 +430,25 @@ class LuxtronikClient:
             return resp
 
     async def set_ww_target(self, value_c: float) -> list[str]:
+        if not 30.0 <= value_c <= 65.0:
+            raise LuxtronikProtocolError("Warmwasser-Sollwert außerhalb von 30 bis 65 °C.")
+        target = round(value_c * 10)
+        payload = f"3501;1;{target}"
         async with self._lock:
-            v10 = int(round(value_c * 10))
-            resp = await self._write_iobroker_command(3501, [f"3501;1;{v10}"])
-            _LOGGER.debug("WRITE 3501 result -> %s", resp)
-            return resp
+            response = await self._write_iobroker_command(3501, [payload])
+            _LOGGER.debug("WRITE 3501 result -> %s", response)
+            if payload not in response:
+                raise LuxtronikProtocolError("Warmwasser-Sollwert unbestätigt: Schreibantwort fehlt oder ist unvollständig.")
+            # BWs can lag the write. Only repeat status reads, never the write.
+            for delay in (1, 2, 4):
+                await asyncio.sleep(delay)
+                status = await self._read_dataset_nolock(1800, _retry=False)
+                actual = self._parse_1800(status).get("BWs")
+                if actual == 0:
+                    raise LuxtronikProtocolError("Regler meldet 0 °C als Warmwasser-Sollwert. Bitte am Display prüfen.")
+                if actual == target / 10:
+                    return response
+            raise LuxtronikProtocolError("Warmwasser-Sollwert nach dem Schreiben noch unbestätigt. Kein erneuter Schreibversuch.")
 
     async def set_hyst_bw(self, value_c: float) -> list[str]:
         return await self._set_2100_value(9, value_c, "HystBW")
