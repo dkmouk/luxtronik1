@@ -6,13 +6,14 @@ from collections.abc import Awaitable, Callable
 from homeassistant.components.number import NumberEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import CONF_HOST, DOMAIN
 from .coordinator import LuxtronikCoordinator
-from .protocol import LuxtronikClient
+from .protocol import LuxtronikClient, LuxtronikProtocolError
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -144,6 +145,9 @@ class LuxtronikNumber(CoordinatorEntity[LuxtronikCoordinator], NumberEntity):
 
     async def async_set_native_value(self, value: float) -> None:
         _LOGGER.debug("%s set requested: %.1f", self._key, value)
-        await self.coordinator.async_run_write(self._setter(self._client, value), cooldown_s=2.0)
+        try:
+            await self.coordinator.async_run_write(self._setter(self._client, value), cooldown_s=2.0)
+        except LuxtronikProtocolError as exc:
+            raise HomeAssistantError(str(exc)) from exc
         await self.coordinator.async_request_refresh()
         self.async_write_ha_state()
